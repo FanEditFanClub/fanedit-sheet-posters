@@ -5,18 +5,22 @@ Reads the sheet through its public CSV export (the sheet is shared
 "anyone with the link"), so no Google credentials are needed.
 
 First run baselines (marks existing rows seen, posts nothing) so history is
-never blasted out. Returns a report dict; run.py aggregates and alerts.
+never blasted out. Staggering (Dec 1 combined posters): at most
+max_items_per_run new rows per run; the rest stay unseen for later runs.
+Returns a report dict; run.py aggregates and alerts.
 """
 from __future__ import annotations
 
 import csv
+import datetime
 import io
+import time
 import urllib.parse
 import urllib.request
 
 from common import env, load_config, load_state, save_state, log
-from destinations import (DestinationError, post_buffer_threads, post_buffer_x,
-                          post_discord, post_facebook_page,
+from destinations import (DestinationError, format_due_at, post_buffer_threads,
+                          post_buffer_x, post_discord, post_facebook_page,
                           resolve_buffer_profile_id,
                           resolve_buffer_threads_profile_id,
                           resolve_discord_channel_id)
@@ -45,7 +49,8 @@ def row_key(row: list) -> str:
 
 
 def run(cfg: dict, ctx: dict) -> dict:
-    report = {"source": "sheet", "new_posts": 0, "errors": [], "handoffs": []}
+    report = {"source": "sheet", "new_posts": 0, "errors": [], "handoffs": [],
+              "queued": 0}
     try:
         rows = [r for r in fetch_rows(cfg["sheet"]["id"], cfg["sheet"]["tab"])
                 if len(r) > 2 and r[2].strip()
@@ -76,6 +81,20 @@ def run(cfg: dict, ctx: dict) -> dict:
         for _flag, _default in _flags.items():
             slot.setdefault(_flag, _default)
     new_rows = [r for r in rows if row_key(r) not in seen]
+    # Staggering (Dec 1 combined posters): post at most max_items_per_run
+    # new rows now; the rest stay unseen and are picked up on later runs,
+    # so a busy day drains over several 6-hour runs instead of blasting
+    # out at once. Rows are in sheet order (oldest first).
+    posting = cfg.get("posting") or {}
+    stagger_hours = float(posting.get("stagger_hours", 1))
+    discord_gap = int(posting.get("discord_gap_seconds", 60))
+    run_start = datetime.datetime.now(datetime.timezone.utc)
+    cap = int(posting.get("max_items_per_run", 3))
+    if len(new_rows) > cap:
+        report["queued"] = len(new_rows) - cap
+        log(f"sheet: {report['queued']} new row(s) queued for later runs "
+            f"(max {cap} per run).")
+        new_rows = new_rows[:cap]
     if new_rows and not ctx.get("buffer_pid"):
         try:
             ctx["buffer_pid"] = resolve_buffer_profile_id(
@@ -94,7 +113,11 @@ def run(cfg: dict, ctx: dict) -> dict:
     # retried alone so a Threads failure does not post those channels again.
     pending = set(st.get("threads_pending") or [])
 
-    for r in new_rows:
+    # Discord has no scheduling API, so staggered items are spaced by a
+    # short in-run gap; X / Threads / Facebook are scheduled stagger_hours
+    # apart via Buffer customScheduled / Facebook scheduled_publish_time.
+    need_gap = False
+    for k, r in enumerate(new_rows):
         key = row_key(r)
         norm = lambda v: " ".join(v.split())
         editor = norm(r[1]) if len(r) > 1 else ""
@@ -106,19 +129,35 @@ def run(cfg: dict, ctx: dict) -> dict:
         # Threads uses the X copy verbatim (same template, same fields).
         threads_text = texts["x"]
         already = key in pending
+        due_at = None
+        fb_ts = None
+        if k > 0:
+            due_dt = run_start + datetime.timedelta(
+                hours=k * stagger_hours)
+            due_at = format_due_at(due_dt)
+            fb_ts = int(due_dt.timestamp())
+            log(f"sheet: staggering '{title[:60]}' to {due_at} "
+                f"(item {k + 1} of {len(new_rows)}).")
         results: dict = {}
         if not already:
+            if k > 0 and need_gap and discord_gap > 0:
+                log(f"sheet: spacing discord {discord_gap}s before "
+                    f"'{title[:60]}'.")
+                time.sleep(discord_gap)
             for d in DESTS:
                 try:
                     if d == "discord":
                         post_discord(ctx["discord_token"],
                                      ctx["discord_sheet_cid"], texts[d])
+                        need_gap = True
                     elif d == "x":
                         post_buffer_x(ctx["buffer_token"],
-                                      ctx["buffer_pid"], texts[d])
+                                      ctx["buffer_pid"], texts[d],
+                                      due_at=due_at)
                     else:
                         post_facebook_page(ctx["fb_token"], ctx["fb_page_id"],
-                                           texts[d], link=FB_LINK)
+                                           texts[d], link=FB_LINK,
+                                           scheduled_at=fb_ts)
                     results[d] = True
                 except Exception as e:  # noqa: BLE001
                     results[d] = f"ERROR: {e}"
@@ -130,7 +169,7 @@ def run(cfg: dict, ctx: dict) -> dict:
         try:
             post_buffer_threads(ctx["buffer_token"],
                                 ctx.get("buffer_threads_pid", ""),
-                                threads_text)
+                                threads_text, due_at=due_at)
         except Exception as e:  # noqa: BLE001
             pending.add(key)
             report["errors"].append(f"sheet->threads: ERROR: {e}")
