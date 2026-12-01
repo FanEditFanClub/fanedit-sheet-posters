@@ -1,7 +1,28 @@
 {
-  "sheet": {
-    "id": "1NK_iqlwIJd9VCue-O3bo4TeAD_TjtQvuRcszLWBRzGY",
-    "tab": "Newest Additions"
+  "buffer": {
+    "channel_name": "FanEditFanClub X Free Profile",
+    "threads_channel_name": "faneditfanclub"
+  },
+  "collection": {
+    "discord_channel_id": "1529947922429640925"
+  },
+  "database": {
+    "discord_channel_id": "1530226686644326462"
+  },
+  "discord": {
+    "reddit_channel": "reddit-fan-edits-feed",
+    "sheet_channel": "fan-edit-central-database"
+  },
+  "facebook": {
+    "page_id": "1240699955783812",
+    "page_name": "Fan Edit Fan Club"
+  },
+  "posting": {
+    "max_items_per_run": 3,
+    "stagger_hours": 1,
+    "discord_gap_seconds": 60,
+    "gap_between_jobs_seconds": 60,
+    "note": "Combined posters (Dec 1): each source posts at most max_items_per_run new items per run; extras stay unseen for later 6-hour runs. Within a run, item 1 posts immediately; items 2+ are scheduled stagger_hours apart (Buffer customScheduled for X/Threads, Facebook scheduled_publish_time) and Discord messages are spaced discord_gap_seconds apart. gap_between_jobs_seconds spaces the sheet and reddit jobs when the first one posted."
   },
   "reddit": {
     "crosspost_patterns": [
@@ -12,30 +33,16 @@
     ],
     "scan_url": "https://faneditfanclub.github.io/fanedit-social-feeds/reddit-multireddit.json"
   },
-  "discord": {
-    "sheet_channel": "fan-edit-central-database",
-    "reddit_channel": "reddit-fan-edits-feed"
-  },
-  "collection": {
-    "discord_channel_id": "1529947922429640925"
-  },
-  "database": {
-    "discord_channel_id": "1530226686644326462"
-  },
-  "buffer": {
-    "channel_name": "FanEditFanClub X Free Profile",
-    "threads_channel_name": "faneditfanclub"
-  },
-  "facebook": {
-    "page_id": "1240699955783812",
-    "page_name": "Fan Edit Fan Club"
+  "sheet": {
+    "id": "1NK_iqlwIJd9VCue-O3bo4TeAD_TjtQvuRcszLWBRzGY",
+    "tab": "Newest Additions"
   },
   "templates": {
-    "note": "Verbatim from the Zapier zaps (field pills resolved: sheet COL B = fan editor, COL C = fan edit title, COL D = original title; reddit 1. Title / 1. Link).",
+    "note": "Verbatim from the Zapier zaps (field pills resolved: sheet COL B = fan editor, COL C = fan edit title, COL D = original title; reddit 1. Title / 1. Link). Threads posts use the reddit x template verbatim.",
     "reddit": {
       "discord": "New Post in The Fan Edit Fan Club Reddit Feed - ***[{title}]({url})***\n\n{url}",
-      "facebook": "New Post in The Fan Edit Fan Club Reddit Feed - \n\n{title}\n\n\n{url}",
-      "x": "New Post in The Fan Edit Fan Club Reddit Feed - \n\n{title}.\n\n{url}"
+      "facebook": "New Post in The Fan Edit Fan Club Reddit Feed - {title}",
+      "x": "New Post in The Fan Edit Fan Club Reddit Feed - {title}.\n\n{url}"
     },
     "sheet": {
       "discord": "A New Row has been added to [The Fan Edit Central Database](https://faneditcentral.wixsite.com/home) - A Fan Edit of {original} called **{title} by {editor}**.",
