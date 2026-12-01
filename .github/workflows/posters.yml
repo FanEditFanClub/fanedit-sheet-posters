@@ -1,7 +1,7 @@
 name: social-posters
 on:
   schedule:
-    - cron: "0 12 * * *"
+    - cron: "0 */6 * * *"
   workflow_dispatch:
 permissions:
   contents: write
@@ -29,4 +29,4 @@ jobs:
           GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_BRANCH: main
-        run: python run.py sheet
+        run: python run.py
