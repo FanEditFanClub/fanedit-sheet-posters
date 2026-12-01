@@ -251,18 +251,44 @@ def resolve_buffer_profile_id(token: str, channel_name: str) -> str:
     return pid
 
 
-def post_buffer_x(token: str, profile_id: str, text: str) -> bool:
+def format_due_at(when) -> str:
+    """Format an aware datetime as Buffer's ISO 8601 dueAt (UTC, millis)."""
+    import datetime as _dt
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=_dt.timezone.utc)
+    return when.astimezone(_dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def post_buffer_x(token: str, profile_id: str, text: str,
+                  due_at: str | None = None) -> bool:
+    """Post to X via Buffer now, or schedule it when due_at is given.
+
+    due_at is an ISO 8601 UTC timestamp (see format_due_at); Buffer's
+    customScheduled mode publishes at that time (per developers.buffer.com
+    Posts & Scheduling guide). A scheduled post returns status=scheduled.
+    """
+    payload: dict = {"channelId": profile_id, "text": text,
+                     "schedulingType": "automatic",
+                     "needsApproval": False, "assets": []}
+    if due_at:
+        payload["mode"] = "customScheduled"
+        payload["dueAt"] = due_at
+    else:
+        payload["mode"] = "shareNow"
     data = _buffer_gql(
         token,
         "mutation($input: CreatePostInput!) { createPost(input: $input) "
-        "{ __typename ... on PostActionSuccess { post { id status } } } }",
-        {"input": {"channelId": profile_id, "text": text,
-                   "mode": "shareNow", "schedulingType": "automatic",
-                   "needsApproval": False, "assets": []}},
+        "{ __typename ... on PostActionSuccess { post { id status dueAt } } } }",
+        {"input": payload},
         "buffer createPost")
-    payload = data.get("createPost") or {}
-    post = payload.get("post") or {}
-    log(f"buffer: posted {post.get('id')} status={post.get('status')}")
+    payload_out = data.get("createPost") or {}
+    post = payload_out.get("post") or {}
+    if due_at:
+        log(f"buffer: scheduled {post.get('id')} status={post.get('status')} "
+            f"dueAt={post.get('dueAt') or due_at}")
+    else:
+        log(f"buffer: posted {post.get('id')} status={post.get('status')}")
     return True
 
 
@@ -342,19 +368,28 @@ def resolve_buffer_threads_profile_id(token: str, channel_name: str) -> str:
     return pid
 
 
-def post_buffer_threads(token: str, profile_id: str, text: str) -> bool:
-    """Publish the X post text to Threads, chaining parts to stay within 500."""
+def post_buffer_threads(token: str, profile_id: str, text: str,
+                        due_at: str | None = None) -> bool:
+    """Publish the X post text to Threads, chaining parts to stay within 500.
+
+    With due_at (ISO 8601 UTC, see format_due_at) the post is scheduled
+    via Buffer's customScheduled mode instead of published immediately.
+    """
     if not profile_id:
         raise DestinationError("buffer threads: no profile id")
     parts = split_threads_text(text)
     payload: dict = {
         "channelId": profile_id,
         "text": parts[0],
-        "mode": "shareNow",
         "schedulingType": "automatic",
         "needsApproval": False,
         "assets": [],
     }
+    if due_at:
+        payload["mode"] = "customScheduled"
+        payload["dueAt"] = due_at
+    else:
+        payload["mode"] = "shareNow"
     if len(parts) > 1:
         # The thread array is the source of truth and must include the root.
         payload["metadata"] = {
@@ -365,7 +400,7 @@ def post_buffer_threads(token: str, profile_id: str, text: str) -> bool:
     data = _buffer_gql(
         token,
         "mutation($input: CreatePostInput!) { createPost(input: $input) "
-        "{ __typename ... on PostActionSuccess { post { id status } } "
+        "{ __typename ... on PostActionSuccess { post { id status dueAt } } "
         "... on MutationError { message } } }",
         {"input": payload},
         "buffer threads createPost")
@@ -377,16 +412,29 @@ def post_buffer_threads(token: str, profile_id: str, text: str) -> bool:
     if not post.get("id"):
         raise DestinationError(
             f"buffer threads: no post id: {str(result)[:200]}")
-    log(f"buffer threads: posted {post.get('id')} status={post.get('status')} "
-        f"parts={len(parts)}")
+    if due_at:
+        log(f"buffer threads: scheduled {post.get('id')} "
+            f"status={post.get('status')} "
+            f"dueAt={post.get('dueAt') or due_at} parts={len(parts)}")
+    else:
+        log(f"buffer threads: posted {post.get('id')} "
+            f"status={post.get('status')} parts={len(parts)}")
     return True
 
 
 def post_facebook_page(token: str, page_id: str, text: str,
-                       link: str = "") -> bool:
+                       link: str = "", scheduled_at: int | None = None) -> bool:
+    """Post to the Facebook Page now, or schedule it when scheduled_at
+    (Unix timestamp, seconds) is given. Meta requires a scheduled time
+    10 minutes to 30 days in the future; the caller picks a time inside
+    that window. A scheduled post returns an id like an immediate one.
+    """
     params = {"message": text, "access_token": token}
     if link:
         params["link"] = link
+    if scheduled_at:
+        params["published"] = "false"
+        params["scheduled_publish_time"] = str(int(scheduled_at))
     body = urllib.parse.urlencode(params).encode()
     resp = _post(f"https://graph.facebook.com/v21.0/{page_id}/feed", body, {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -394,4 +442,6 @@ def post_facebook_page(token: str, page_id: str, text: str,
     if "id" not in resp:
         raise DestinationError(
             f"facebook returned no post id: {str(resp)[:200]}")
+    if scheduled_at:
+        log(f"facebook: scheduled {resp.get('id')} for {scheduled_at}")
     return True
